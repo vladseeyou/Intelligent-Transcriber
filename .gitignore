@@ -1,0 +1,26 @@
+# runtime artefacts
+output/
+private/
+
+# python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# local config / secrets
+.env
+*.local.json
+*.log
+
+# editors & OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# node (only used by optional side tools)
+node_modules/

@@ -1,0 +1,9 @@
+# Core pipeline. CPU-only by design: works on any laptop, no CUDA needed.
+faster-whisper>=1.2.0
+
+# Pin av: faster-whisper 1.2.x calls av.open(metadata_errors=...),
+# which was removed in av 17+. 16.x is the last compatible line.
+av>=11,<17
+
+# Silero VAD (used when vad_filter=True) runs through onnxruntime.
+onnxruntime>=1.17

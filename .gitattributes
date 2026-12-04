@@ -1,0 +1,10 @@
+# Normalise line endings on checkout so the repo works on Windows and Unix.
+* text=auto
+*.bat text eol=crlf
+*.sh text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.css text eol=lf
+*.js text eol=lf
+*.html text eol=lf

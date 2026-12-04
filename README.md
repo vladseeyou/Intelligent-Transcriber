@@ -1,0 +1,192 @@
+# QA Interview Transcriber
+
+Local pipeline for QA interview recordings: **audio → markdown → term correction → answer review**.
+No cloud, no API keys, no uploads — everything runs on your machine.
+
+```
+ ┌──────────────┐   ┌───────────────┐   ┌──────────────────┐   ┌─────────────────┐
+ │ 1. model     │ → │ 2. transcribe │ → │ 3. fix terms     │ → │ 4. review       │
+ │ faster-whisper│  │ segments +    │   │ glossary + rules │   │ Q/A pairs +     │
+ │ int8 / CPU   │   │ md + srt + json│  │ corrected.md     │   │ verdicts        │
+ └──────────────┘   └───────────────┘   └──────────────────┘   └─────────────────┘
+```
+
+## Why
+
+Interview recordings are usually 8–16 kHz voice, full of product names and tech
+terms that ASR mangles: `кабана → Kibana`, `долит → DELETE`, `отжаве → Java`.
+And a 60-minute transcript is not a deliverable — you need the questions and a
+map of where the candidate was strong or vague.
+
+This tool does all four steps in one place, writes plain markdown, and keeps the
+reasoning behind every score visible.
+
+## Features
+
+- **Any common audio**: mp3, aac, m4a, amr, wav, opus, flac, ogg, mp4 — decoding goes through PyAV (bundled FFmpeg), no separate ffmpeg.exe needed.
+- **Model manager**: download and cache Whisper models from the UI (`tiny` … `large-v3-turbo`).
+- **One-click conveyor**: start once and get transcript → corrected text → answer review, with progress and live logs.
+- **Automatic artefacts**: `transcript.md`, `transcript.srt`, `transcript.json` written on completion.
+- **Glossary correction**: 30+ QA/IT terms with known ASR variants, editable via `data/glossary.json`; produces `corrected.md` + `corrections.json`.
+- **Answer review**: splits the transcript into question/answer pairs and scores each answer with explainable signals (`review.md` + `review.json`).
+- **Light app layer**: stdlib HTTP server + vanilla JS UI — no FastAPI, no build step. The only heavyweight dependency is `faster-whisper` (with PyAV and onnxruntime).
+
+## Quick start
+
+Windows:
+
+```bat
+git clone <your-repo-url>
+cd excel
+run.bat
+```
+
+Linux / macOS:
+
+```bash
+git clone <your-repo-url>
+cd excel
+./run.sh
+```
+
+Both scripts create `.venv`, install requirements and start the server on
+<http://127.0.0.1:8777>.
+
+Manual start:
+
+```bash
+python -m venv .venv
+.venv/Scripts/pip install -r requirements.txt   # Windows
+.venv/bin/pip install -r requirements.txt       # Linux/macOS
+python -m app.server
+```
+
+Python 3.10+ is enough. CPU-only: no CUDA, no ROCm. On a 16-thread laptop
+`large-v3-turbo` runs at roughly 3× realtime, `small` at roughly 6×.
+
+## UI walkthrough
+
+1. **Модель** — pick a model and press «Загрузить». First run downloads weights
+   from Hugging Face into `~/.cache/huggingface`.
+2. **Аудио** — paste a path or use the built-in file browser, choose language
+   (`ru` by default, `auto` for detection).
+3. **Распознавание** — progress bar with live segments. When it finishes the
+   whole conveyor runs automatically: `transcript.md`/`.srt`/`.json`, then the
+   glossary correction, then the question/answer review.
+4. **Коррекция** — the automatic pass lists every replacement
+   (`Kibana ← кабана ×3`); press the button again after editing the glossary.
+5. **Разбор** — question/answer pairs with `сильный / средний / слабый` verdicts,
+   scores, reasons and topic breakdown; the button re-runs the review.
+
+## Output layout
+
+```
+output/<audio-name>-<timestamp>/
+├── transcript.md      # raw transcript, one line per segment with timecode
+├── transcript.srt     # subtitles
+├── transcript.json    # segments + metadata (machine-readable)
+├── corrected.md       # after glossary correction
+├── corrected.json     # corrected segments + metadata
+├── corrections.json   # [{term, variant, count}, ...]
+├── review.md          # human-readable question/answer review
+└── review.json        # same data for tooling
+```
+
+`output/` is git-ignored.
+
+## CLI
+
+Every stage also works without the browser:
+
+```bash
+python -m app.cli transcribe interview.mp3 --model large-v3-turbo --language ru
+python -m app.cli correct output/<job>/transcript.json
+python -m app.cli review  output/<job>/transcript.json
+python -m app.cli glossary
+```
+
+`correct` and `review` read `transcript.json` and write next to it, so a job
+produced by the UI can be reprocessed from the terminal and vice versa.
+
+## Tests
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+The tests cover glossary boundaries and the question/scoring heuristics; they
+need no audio and no model.
+
+## Glossary
+
+`data/glossary.json` is a list of entries:
+
+```json
+[
+  { "term": "Kibana", "variants": ["кабана", "кибана", "кибаной"] },
+  { "term": "RestAssured", "variants": ["ресташурд", "ростапе"] }
+]
+```
+
+Matching is case-insensitive and guarded by letter/digit boundaries, so a
+`тест` variant will not rewrite `тестировщик`, and `смог` is left alone. Add
+your own product names — that is where most of the value is.
+
+## How the review works
+
+The review is **heuristic, not an LLM**:
+
+- a segment counts as a question if it has `?`, starts with an imperative
+  (`расскажи`, `оцени`…) or with a question word plus a second-person marker
+  (`ты`, `вам`, `помнишь`…); known false friends (`как будто`, `где-то`,
+  `что касается`) are filtered out;
+- consecutive question segments merge into one question; the following
+  non-question segments become the answer;
+- the answer score grows with tech terms, numbers, first-person action verbs
+  and reasonable length, and drops for hedges (`не помню`, `не сталкивалась`),
+  one-line answers and bare confirmations.
+
+Verdict thresholds: `≥78` strong, `≥52` medium, otherwise weak. Every verdict
+carries its reasons, so a human can override it.
+
+Limitations you should know:
+
+- **no speaker diarization** — speaker turns are inferred from question/answer
+  patterns; crosstalk and interruptions break it;
+- heuristics are tuned for **Russian** interviews; other languages will mostly
+  produce zero pairs;
+- music, singing and heavy noise are not transcribed (Whisper hallucinates
+  captions like “Thank you” or “Subscribe to the channel” there — treat such
+  output as empty).
+
+## Skills
+
+The two non-obvious steps are documented as reusable skills:
+
+- [`skills/fix-transcript/SKILL.md`](skills/fix-transcript/SKILL.md) — context-aware term correction;
+- [`skills/review-answers/SKILL.md`](skills/review-answers/SKILL.md) — question extraction and answer scoring.
+
+## Project structure
+
+```
+app/
+├── server.py      # stdlib HTTP API + static files
+├── pipeline.py    # model → transcribe → correct → review, job registry
+├── analysis.py    # Q/A pairing, scoring, markdown report
+├── glossary.py    # glossary loading and replacement
+└── static/        # index.html, app.js, style.css
+data/glossary.json
+skills/…
+output/            # generated, git-ignored
+```
+
+## Privacy
+
+Nothing leaves the machine: models are downloaded once, audio is decoded and
+transcribed locally, artefacts stay in `output/`. If you publish a repository
+built from this, keep real interviews and personal notes out of it
+(`private/` is ignored by default).
+
+## License
+
+MIT — see [LICENSE](LICENSE).

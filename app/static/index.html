@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QA Interview Transcriber</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="logo">QA</div>
+    <div>
+      <h1>Interview Transcriber</h1>
+      <p>аудио → markdown → термины → разбор ответов</p>
+    </div>
+  </div>
+  <div class="env" id="env"></div>
+</header>
+
+<nav class="steps" id="steps">
+  <button class="step" data-step="1"><span>1</span>Модель</button>
+  <button class="step" data-step="2"><span>2</span>Аудио</button>
+  <button class="step" data-step="3"><span>3</span>Распознавание</button>
+  <button class="step" data-step="4"><span>4</span>Коррекция</button>
+  <button class="step" data-step="5"><span>5</span>Разбор</button>
+</nav>
+
+<main>
+  <!-- 1. MODEL -->
+  <section class="card" id="card-model">
+    <div class="card-head">
+      <h2>1 · Модель</h2>
+      <span class="hint">Whisper через faster-whisper, CPU / int8</span>
+    </div>
+    <div class="row">
+      <select id="model-select"></select>
+      <button class="btn" id="btn-install">Загрузить модель</button>
+    </div>
+    <p class="muted" id="model-hint">Первый запуск скачивает веса с Hugging Face.</p>
+    <div class="bar-wrap" id="model-progress" hidden>
+      <div class="bar"><div class="fill" id="model-fill"></div></div>
+      <div class="bar-label" id="model-label"></div>
+    </div>
+  </section>
+
+  <!-- 2. AUDIO -->
+  <section class="card" id="card-audio">
+    <div class="card-head">
+      <h2>2 · Аудио</h2>
+      <span class="hint">mp3 · aac · m4a · wav · amr · opus · flac · mp4</span>
+    </div>
+    <div class="row">
+      <input id="file-path" type="text" placeholder="C:\path\to\interview.mp3" spellcheck="false">
+      <button class="btn ghost" id="btn-browse">Обзор…</button>
+    </div>
+    <div class="row">
+      <label class="field">
+        <span>Язык</span>
+        <select id="lang-select">
+          <option value="ru" selected>ru — русский</option>
+          <option value="auto">auto — определить</option>
+          <option value="en">en — английский</option>
+          <option value="es">es — испанский</option>
+          <option value="de">de — немецкий</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Модель для прогона</span>
+        <select id="run-model"></select>
+      </label>
+      <button class="btn primary" id="btn-start">Начать распознавание</button>
+    </div>
+  </section>
+
+  <!-- 3. PROGRESS -->
+  <section class="card" id="card-run" hidden>
+    <div class="card-head">
+      <h2>3 · Распознавание</h2>
+      <span class="pill" id="run-status">ожидание</span>
+    </div>
+    <div class="bar"><div class="fill" id="run-fill"></div></div>
+    <div class="bar-label" id="run-label"></div>
+    <pre class="log" id="run-log"></pre>
+  </section>
+
+  <!-- 4/5. RESULTS -->
+  <section class="card" id="card-result" hidden>
+    <div class="card-head">
+      <h2>4 · Результат</h2>
+      <span class="hint" id="result-dir"></span>
+    </div>
+    <div class="row wrap">
+      <button class="btn" id="btn-correct">Применить коррекцию терминов</button>
+      <button class="btn" id="btn-review">Разобрать вопросы</button>
+      <button class="btn ghost" id="btn-open">Открыть папку</button>
+    </div>
+    <div id="corrections" class="chips" hidden></div>
+
+    <div class="tabs" id="tabs" hidden>
+      <button data-tab="raw" class="active">Транскрипт</button>
+      <button data-tab="fixed">Исправленный</button>
+      <button data-tab="review">Разбор</button>
+    </div>
+    <div class="view" id="view-raw" hidden></div>
+    <div class="view" id="view-fixed" hidden></div>
+    <div class="view" id="view-review" hidden></div>
+  </section>
+</main>
+
+<div class="modal" id="modal" hidden>
+  <div class="modal-box">
+    <div class="modal-head">
+      <strong id="modal-title">Выбор файла</strong>
+      <button class="btn ghost small" id="modal-close">✕</button>
+    </div>
+    <div class="row">
+      <input id="modal-path" type="text" spellcheck="false">
+      <button class="btn small" id="modal-go">Перейти</button>
+    </div>
+    <div class="list" id="modal-list"></div>
+  </div>
+</div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
