@@ -89,6 +89,245 @@ TOPICS = {
                     "мотивац", "овертайм", "рост"],
 }
 
+# --------------------------------------------------------------------------- topics
+# Used by the "work dialogue" mode: no question/answer scoring, only a map of
+# what the conversation was actually about.
+
+STOPWORDS = set("""
+и в во не что он на я с со как а то все она так его но да ты к у же вы за бы
+по только ее мне было вот от меня еще нет о из ему теперь когда даже ну вдруг
+ли если уже или ни быть был него до вас нибудь опять уж вам ведь там потом
+себя ничего ей может они тут где есть надо ней для мы тебя их чем была сам чтоб
+без будто чего раз тоже себе под будет ж тогда кто этот того потому этого какой
+совсем ним здесь этом один почти мой тем чтобы нее сейчас были куда зачем всех
+никогда можно при наконец два об другой хоть после над больше тот через эти нас
+про всего них какая много разве три эту моя впрочем хорошо свою этой перед иногда
+лучше чуть том нельзя такой им более всегда конечно всю между это очень просто
+вообще короче типа значит такая такие такое которые который которая которых
+котором этим поэтому свой своя свои своего своей своим своими наших ваших оно
+вас ими ею нему нею ними кого кому кем чей чья чье чьи весь вся всех всем всю
+всей менее нужно давай давайте пожалуйста спасибо привет здравствуйте окей ок
+ага угу да нет ну вот как-то что-то там тут сейчас потом ещё еще также тоже
+кстати например именно вообще просто прямо совсем довольно достаточно
+the and for with that this you are was were have has had not but they we it is
+of to in on at as be or from by an a i my me our your their its will would can
+could should do does did so if then than there here what when where who how why
+all any some just more most very also about into over under again once only own
+same too
+понял поняла поняли понимаю понимаешь понимает знаю знаешь знает скажи скажите
+расскажи расскажите покажи покажите давай давайте тебе тебя тобой меня мной
+какой-то какая-то какое-то какие-то каких-то каким-то какую-то какой-нибудь
+какие-нибудь что-нибудь кто-нибудь где-нибудь когда-нибудь почему-нибудь
+условно собственно говоря вроде наверное возможно естественно соответственно
+буквально фактически практически часто редко обычно постоянно первый первая
+первое первого первом втором второй вторая второе третьем третий каждый
+думаю думал думала думать кажется получается получилось делал делала делали
+делать сделал сделала сделали сделать работал работала работали работать
+работает хочу хочешь хотел хотела взял взяла пошел пошла пришел пришла стал
+стала начал начала закончил закончила
+какие каких каким какими какую какое каков плюс день момент общем скорее часть
+части допустим представим смотри смотрите скажем месте место работы работе
+работу работой где-то должно основной основном основная основное компанию
+компании компания ручной ручная ручное ручные ручным ручными ручных интересно
+интересный интересная интересное интересные интересную интересных месяц месяца
+месяцев неделя недели недель год года лет никак полностью степень степени
+точка точки точку зрения зрение серьезный серьезная серьезное серьезные
+серьезно вопрос вопросы вопросов вопроса вопросу
+""".split())
+
+_TOKEN = re.compile(r"[A-Za-zА-Яа-яЁё0-9]+(?:[-+.#][A-Za-zА-Яа-яЁё0-9]+)*")
+_ENDINGS = ("иями", "ями", "ами", "ого", "его", "ому", "ему", "ыми", "ими", "ах",
+            "ях", "ов", "ев", "ий", "ый", "ой", "ая", "яя", "ое", "ее", "ые",
+            "ие", "ам", "ям", "ом", "ем", "ую", "юю", "а", "я", "о", "е", "у",
+            "ю", "ы", "и", "ь")
+
+
+def _tokens(text: str) -> list[str]:
+    return [t for t in _TOKEN.findall(text) if not t.isdigit()]
+
+
+def _keep(token: str) -> bool:
+    low = token.lower()
+    if low in STOPWORDS or len(low) < 3:
+        return False
+    if re.fullmatch(r"[а-яё-]+", low) and len(low) < 4:
+        return False
+    # Reflexive/past-tense verbs and 2nd-person forms are almost never topics.
+    if len(low) > 5 and low.endswith(("ться", "тся", "лся", "лась", "лись",
+                                      "лось", "ешь", "ишь")):
+        return False
+    return True
+
+
+def _stem(word: str) -> str:
+    """Very light Russian stemmer: enough to merge релиз/релиза/релизе."""
+    w = word.lower()
+    if w.startswith("тестирован"):
+        return "тест"
+    if len(w) <= 4:
+        return w
+    for ending in _ENDINGS:
+        if w.endswith(ending) and len(w) - len(ending) >= 4:
+            return w[:-len(ending)]
+    return w
+
+
+def _cluster(kind: str) -> dict:
+    return {"kind": kind, "mentions": 0, "segments": 0, "first": None,
+            "last": None, "surfaces": {}, "stems": []}
+
+
+def _touch(cluster: dict, surface: str, stems: list[str],
+           start: float, end: float) -> None:
+    cluster["mentions"] += 1
+    cluster["surfaces"][surface] = cluster["surfaces"].get(surface, 0) + 1
+    for stem in stems:
+        if stem not in cluster["stems"]:
+            cluster["stems"].append(stem)
+    if cluster["first"] is None or start < cluster["first"]:
+        cluster["first"] = start
+    if cluster["last"] is None or end > cluster["last"]:
+        cluster["last"] = end
+
+
+def analyse_topics(segments: list[dict], source: str = "",
+                   limit: int = 18, max_highlights: int = 8) -> dict:
+    clusters: dict[tuple[str, str], dict] = {}
+
+    for seg in segments:
+        text = seg.get("text", "")
+        start = float(seg.get("start", 0.0))
+        end = float(seg.get("end", start))
+        raw_tokens = _tokens(text)
+        tokens = [t for t in raw_tokens if _keep(t)]
+        seen: set[tuple[str, str]] = set()
+
+        for token in tokens:
+            stem = _stem(token)
+            if len(stem) < 3:
+                continue
+            key = ("u", stem)
+            cluster = clusters.setdefault(key, _cluster("term"))
+            _touch(cluster, token, [stem], start, end)
+            if key not in seen:
+                cluster["segments"] += 1
+                seen.add(key)
+
+        # Only genuinely adjacent words form a phrase: dropping stopwords first
+        # would glue "зрения" and "автоматизации" across "с точки зрения".
+        for left, right in zip(raw_tokens, raw_tokens[1:]):
+            if not (_keep(left) and _keep(right)):
+                continue
+            stems = [_stem(left), _stem(right)]
+            if min(len(s) for s in stems) < 3:
+                continue
+            key = ("b", " ".join(stems))
+            cluster = clusters.setdefault(key, _cluster("phrase"))
+            _touch(cluster, f"{left} {right}", stems, start, end)
+            if key not in seen:
+                cluster["segments"] += 1
+                seen.add(key)
+
+    candidates = []
+    for cluster in clusters.values():
+        if cluster["mentions"] < 2:
+            continue
+        surface = max(cluster["surfaces"].items(), key=lambda kv: kv[1])[0]
+        score = cluster["mentions"] * (1.8 if cluster["kind"] == "phrase" else 1.0)
+        candidates.append({
+            "term": surface,
+            "kind": cluster["kind"],
+            "mentions": cluster["mentions"],
+            "segments": cluster["segments"],
+            "first": round(cluster["first"] or 0.0, 1),
+            "last": round(cluster["last"] or 0.0, 1),
+            "score": round(score, 2),
+            "stems": cluster["stems"],
+        })
+    candidates.sort(key=lambda c: (-c["score"], -c["mentions"], c["term"].lower()))
+
+    selected: list[dict] = []
+    for item in candidates:
+        if len(selected) >= limit:
+            break
+        # A phrase already covers its single words ("личный кабинет" > "кабинет").
+        if item["kind"] == "term" and any(
+                item["stems"][0] in other["stems"]
+                and other["kind"] == "phrase"
+                and other["mentions"] >= item["mentions"] * 0.5
+                for other in selected):
+            continue
+        selected.append(item)
+
+    stems = [(t, set(t["stems"])) for t in selected]
+    scored = []
+    for seg in segments:
+        text = seg.get("text", "").strip()
+        if not text:
+            continue
+        tokens = {_stem(t) for t in _tokens(text) if _keep(t)}
+        matched = [t for t, topic_stems in stems if topic_stems & tokens]
+        if not matched:
+            continue
+        scored.append({
+            "start": round(float(seg.get("start", 0.0)), 1),
+            "text": text[:500],
+            "score": round(sum(t["score"] for t in matched), 2),
+            "topics": [t["term"] for t in matched],
+        })
+    scored.sort(key=lambda h: (-h["score"], h["start"]))
+
+    highlights: list[dict] = []
+    for item in scored:
+        if len(highlights) >= max_highlights:
+            break
+        if any(abs(item["start"] - other["start"]) < 5 for other in highlights):
+            continue
+        highlights.append(item)
+    highlights.sort(key=lambda h: h["start"])
+
+    for topic in selected:
+        topic.pop("stems", None)
+
+    return {
+        "source": source,
+        "mode": "dialog",
+        "topics": selected,
+        "highlights": highlights,
+    }
+
+
+def render_topics(result: dict, title: str = "Важные темы") -> str:
+    topics = result.get("topics") or []
+    lines = [
+        f"# {title}",
+        "",
+        f"**Источник:** `{result.get('source', '')}`  ",
+        f"**Режим:** рабочий диалог — вопросы не оцениваются  ",
+        f"**Тем найдено:** {len(topics)}",
+        "",
+        "> Темы собраны по частоте и совместной встречаемости слов. Это карта "
+        "разговора, а не оценка участников.",
+        "",
+        "## Важные темы",
+        "",
+    ]
+    if topics:
+        lines += ["| Тема | Упоминаний | Первое | Последнее |", "|---|---|---|---|"]
+        for topic in topics:
+            lines.append(f"| {topic['term']} | {topic['mentions']} | "
+                         f"{_ts(topic['first'])} | {_ts(topic['last'])} |")
+    else:
+        lines.append("_Ничего устойчивого не нашлось: слишком короткий фрагмент._")
+
+    lines += ["", "## Ключевые фрагменты", ""]
+    for item in result.get("highlights") or []:
+        topics_text = ", ".join(item.get("topics") or [])
+        lines += [f"- `{_ts(item['start'])}` {item['text']}", f"  _{topics_text}_", ""]
+    if not result.get("highlights"):
+        lines.append("_Фрагменты не выделены._")
+    return "\n".join(lines)
+
 
 @dataclass
 class QA:

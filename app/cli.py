@@ -51,6 +51,24 @@ def cmd_transcribe(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_pipeline(args: argparse.Namespace) -> int:
+    job = pipeline.create_job("transcribe")
+    job["mode"] = args.mode
+    pipeline.transcribe_all(job, args.file, args.model, args.language, args.mode)
+    print(job["message"])
+    for key in ("transcript", "corrected", "review", "topics"):
+        if job["result"].get(key):
+            print(f"  {key}: {job['result'][key]}")
+    if job["result"].get("review"):
+        counts = job["review"]["counts"]
+        print(f"  вопросов: {len(job['review']['questions'])} "
+              f"(сильных {counts['сильный']}, средних {counts['средний']}, "
+              f"слабых {counts['слабый']})")
+    if job["result"].get("topics"):
+        print(f"  тем: {len(job['topics']['topics'])}")
+    return 0
+
+
 def cmd_correct(args: argparse.Namespace) -> int:
     src = Path(args.transcript).expanduser().resolve()
     data = _load(src)
@@ -127,6 +145,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--model", default="large-v3-turbo", choices=list(pipeline.MODELS))
     p.add_argument("--language", default="ru")
     p.set_defaults(func=cmd_transcribe)
+
+    p = sub.add_parser("pipeline", help="полный конвейер: распознавание + коррекция + разбор/темы")
+    p.add_argument("file")
+    p.add_argument("--model", default="large-v3-turbo", choices=list(pipeline.MODELS))
+    p.add_argument("--language", default="ru")
+    p.add_argument("--mode", default="qa", choices=["qa", "dialog"],
+                   help="qa — вопросы и оценка ответов; dialog — важные темы")
+    p.set_defaults(func=cmd_pipeline)
 
     p = sub.add_parser("correct", help="применить глоссарий к transcript.json")
     p.add_argument("transcript")

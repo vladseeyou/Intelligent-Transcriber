@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import unittest
 
-from app.analysis import analyse, build_pairs, score_answer
+from app.analysis import (analyse, analyse_topics, build_pairs, render_topics,
+                          score_answer)
 
 
 def seg(start: float, end: float, text: str) -> dict:
@@ -80,6 +81,40 @@ class ScoringTest(unittest.TestCase):
         self.assertEqual(len(result["questions"]), 2)
         self.assertEqual(sum(result["counts"].values()), 2)
         self.assertEqual(result["source"], "test.mp3")
+
+
+class TopicExtractionTest(unittest.TestCase):
+    def test_dialog_topics_merge_inflections_and_drop_stopwords(self) -> None:
+        segments = [
+            seg(0, 5, "Сегодня обсуждали личный кабинет и оплату."),
+            seg(5, 10, "В личном кабинете нужно поправить оплату картой."),
+            seg(10, 15, "Ещё релиз на следующей неделе, релиз важный."),
+            seg(15, 20, "Ну вот, в общем, надо не забыть про релиз."),
+        ]
+        result = analyse_topics(segments, source="dialog.mp3")
+        terms = [t["term"].lower() for t in result["topics"]]
+        self.assertTrue(any("кабинет" in t for t in terms), terms)
+        self.assertTrue(any("релиз" in t for t in terms), terms)
+        for stopword in ("и", "в", "на", "ну", "вот", "общем"):
+            self.assertNotIn(stopword, terms)
+        self.assertTrue(result["highlights"])
+        self.assertEqual(result["mode"], "dialog")
+
+    def test_render_topics_markdown(self) -> None:
+        segments = [
+            seg(0, 5, "Обсудили релиз и релизный план."),
+            seg(5, 10, "Релиз назначили на пятницу."),
+        ]
+        result = analyse_topics(segments, source="dialog.mp3")
+        report = render_topics(result, title="Важные темы — тест")
+        self.assertIn("Важные темы — тест", report)
+        self.assertIn("00:00:00", report)
+        self.assertIn("Ключевые фрагменты", report)
+
+    def test_empty_dialog(self) -> None:
+        result = analyse_topics([], source="empty.mp3")
+        self.assertEqual(result["topics"], [])
+        self.assertEqual(result["highlights"], [])
 
 
 if __name__ == "__main__":

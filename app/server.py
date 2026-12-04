@@ -51,6 +51,7 @@ def public_job(job: dict) -> dict:
     return {
         "id": job["id"],
         "kind": job["kind"],
+        "mode": job.get("mode", "qa"),
         "status": job["status"],
         "stage": job["stage"],
         "progress": round(job["progress"], 3),
@@ -60,6 +61,7 @@ def public_job(job: dict) -> dict:
         "corrections": job.get("corrections") or [],
         "review": review or None,
         "review_counts": review.get("counts"),
+        "topics": job.get("topics") or None,
         "elapsed": round((job.get("finished") or time.time()) - job["started"], 1),
     }
 
@@ -205,11 +207,16 @@ class Handler(BaseHTTPRequestHandler):
             file = body.get("file") or ""
             model = body.get("model") or "large-v3-turbo"
             language = body.get("language") or "ru"
+            mode = body.get("mode") or "qa"
+            if mode not in ("qa", "dialog"):
+                json_response(self, {"error": "mode: ожидается 'qa' или 'dialog'"}, 400)
+                return
             if not Path(file).expanduser().is_file():
                 json_response(self, {"error": f"Файл не найден: {file}"}, 400)
                 return
             job = pipeline.create_job("transcribe")
-            pipeline.run_in_thread(job, pipeline.transcribe_all, file, model, language)
+            job["mode"] = mode
+            pipeline.run_in_thread(job, pipeline.transcribe_all, file, model, language, mode)
             json_response(self, public_job(job))
             return
 
@@ -222,7 +229,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if action == "correct":
                 terms = body.get("terms")
-                pipeline.run_in_thread(job, pipeline.correct, terms)
+                pipeline.run_in_thread(job, pipeline.reprocess, terms)
                 json_response(self, public_job(job))
                 return
             if action == "analyze":

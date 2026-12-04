@@ -278,13 +278,20 @@ def transcribe(job: dict, file: str, model_name: str, language: str,
     log(job, f"Готово: {md_path}")
 
 
-def transcribe_all(job: dict, file: str, model_name: str, language: str) -> None:
-    """One-click conveyor: transcribe, correct terms, review answers."""
+def transcribe_all(job: dict, file: str, model_name: str, language: str,
+                   mode: str = "qa") -> None:
+    """One-click conveyor: transcribe, correct terms, then either review
+    answers (QA interview) or highlight topics (work dialogue)."""
+    job["mode"] = mode
     transcribe(job, file, model_name, language, span=(0.0, 0.86))
     log(job, "Автоматическая коррекция терминов…")
     correct(job, span=(0.86, 0.93))
-    log(job, "Автоматический разбор ответов…")
-    review(job, span=(0.93, 1.0))
+    if mode == "dialog":
+        log(job, "Автоматическое выделение важных тем…")
+        topics(job, span=(0.93, 1.0))
+    else:
+        log(job, "Автоматический разбор ответов…")
+        review(job, span=(0.93, 1.0))
 
 
 def correct(job: dict, terms: list[dict] | None = None,
@@ -357,3 +364,38 @@ def review(job: dict, span: tuple[float, float] = (0.0, 1.0)) -> None:
     log(job, f"Найдено вопросов: {len(result['questions'])} "
              f"(сильных {result['counts']['сильный']}, слабых {result['counts']['слабый']})")
     progress(job, hi, "Разбор готов")
+
+
+def topics(job: dict, span: tuple[float, float] = (0.0, 1.0)) -> None:
+    lo, hi = span
+
+    def at(value: float) -> float:
+        return lo + (hi - lo) * value
+
+    segments = job.get("corrected_segments") or job.get("segments")
+    if not segments:
+        raise RuntimeError("Сначала нужно распознать аудио")
+    out_dir = Path(job["out_dir"])
+    job["stage"] = "topics"
+    progress(job, at(0.2), "Выделяю важные темы…")
+
+    result = analysis.analyse_topics(segments, source=job["meta"]["file"])
+    report = analysis.render_topics(result, title=f"Важные темы — {job['meta']['title']}")
+    path = out_dir / "topics.md"
+    path.write_text(report, encoding="utf-8")
+    (out_dir / "topics.json").write_text(
+        json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    job["topics"] = result
+    job["result"]["topics"] = str(path)
+    log(job, f"Тем найдено: {len(result['topics'])}")
+    progress(job, hi, "Темы готовы")
+
+
+def reprocess(job: dict, terms: list[dict] | None = None) -> None:
+    """Re-apply the glossary and refresh whichever stage follows it."""
+    correct(job, terms, span=(0.0, 0.7))
+    if job.get("mode") == "dialog":
+        topics(job, span=(0.7, 1.0))
+    else:
+        review(job, span=(0.7, 1.0))

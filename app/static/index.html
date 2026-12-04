@@ -12,7 +12,7 @@
     <div class="logo">QA</div>
     <div>
       <h1>Interview Transcriber</h1>
-      <p>аудио → markdown → термины → разбор ответов</p>
+      <p>аудио → markdown → термины → разбор или темы</p>
     </div>
   </div>
   <div class="env" id="env"></div>
@@ -23,7 +23,7 @@
   <button class="step" data-step="2"><span>2</span>Аудио</button>
   <button class="step" data-step="3"><span>3</span>Распознавание</button>
   <button class="step" data-step="4"><span>4</span>Коррекция</button>
-  <button class="step" data-step="5"><span>5</span>Разбор</button>
+  <button class="step" data-step="5"><span>5</span><em id="step5-label">Разбор</em></button>
 </nav>
 
 <main>
@@ -53,6 +53,16 @@
     <div class="row">
       <input id="file-path" type="text" placeholder="C:\path\to\interview.mp3" spellcheck="false">
       <button class="btn ghost" id="btn-browse">Обзор…</button>
+    </div>
+    <div class="modes" id="mode-select" role="radiogroup" aria-label="Режим разбора">
+      <button type="button" class="mode active" data-mode="qa" role="radio" aria-checked="true">
+        <b>Собеседование QA</b>
+        <span>вопросы и оценка ответов</span>
+      </button>
+      <button type="button" class="mode" data-mode="dialog" role="radio" aria-checked="false">
+        <b>Рабочий диалог</b>
+        <span>важные темы без оценки</span>
+      </button>
     </div>
     <div class="row">
       <label class="field">
@@ -100,11 +110,13 @@
     <div class="tabs" id="tabs" hidden>
       <button data-tab="raw" class="active">Транскрипт</button>
       <button data-tab="fixed">Исправленный</button>
-      <button data-tab="review">Разбор</button>
+      <button data-tab="review" id="tab-review">Разбор</button>
+      <button data-tab="topics" id="tab-topics" hidden>Темы</button>
     </div>
     <div class="view" id="view-raw" hidden></div>
     <div class="view" id="view-fixed" hidden></div>
     <div class="view" id="view-review" hidden></div>
+    <div class="view" id="view-topics" hidden></div>
   </section>
 </main>
 

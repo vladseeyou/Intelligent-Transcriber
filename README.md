@@ -25,10 +25,12 @@ reasoning behind every score visible.
 
 - **Any common audio**: mp3, aac, m4a, amr, wav, opus, flac, ogg, mp4 — decoding goes through PyAV (bundled FFmpeg), no separate ffmpeg.exe needed.
 - **Model manager**: download and cache Whisper models from the UI (`tiny` … `large-v3-turbo`).
-- **One-click conveyor**: start once and get transcript → corrected text → answer review, with progress and live logs.
+- **Two modes before transcription**: **QA interview** (questions + answer verdicts) or **work dialogue** (important topics, no scoring).
+- **One-click conveyor**: start once and get transcript → corrected text → answer review or topic map, with progress and live logs.
 - **Automatic artefacts**: `transcript.md`, `transcript.srt`, `transcript.json` written on completion.
 - **Glossary correction**: 30+ QA/IT terms with known ASR variants, editable via `data/glossary.json`; produces `corrected.md` + `corrections.json`.
 - **Answer review**: splits the transcript into question/answer pairs and scores each answer with explainable signals (`review.md` + `review.json`).
+- **Topic map**: for work dialogues, ranks recurring terms/phrases and highlights the fragments where they cluster (`topics.md` + `topics.json`).
 - **Light app layer**: stdlib HTTP server + vanilla JS UI — no FastAPI, no build step. The only heavyweight dependency is `faster-whisper` (with PyAV and onnxruntime).
 
 ## Quick start
@@ -69,14 +71,18 @@ Python 3.10+ is enough. CPU-only: no CUDA, no ROCm. On a 16-thread laptop
 1. **Модель** — pick a model and press «Загрузить». First run downloads weights
    from Hugging Face into `~/.cache/huggingface`.
 2. **Аудио** — paste a path or use the built-in file browser, choose language
-   (`ru` by default, `auto` for detection).
+   (`ru` by default, `auto` for detection) and the mode:
+   - **Собеседование QA** — questions + answer verdicts;
+   - **Рабочий диалог** — important topics only, participants are not scored.
 3. **Распознавание** — progress bar with live segments. When it finishes the
    whole conveyor runs automatically: `transcript.md`/`.srt`/`.json`, then the
-   glossary correction, then the question/answer review.
+   glossary correction, then the mode's final stage.
 4. **Коррекция** — the automatic pass lists every replacement
-   (`Kibana ← кабана ×3`); press the button again after editing the glossary.
-5. **Разбор** — question/answer pairs with `сильный / средний / слабый` verdicts,
-   scores, reasons and topic breakdown; the button re-runs the review.
+   (`Kibana ← кабана ×3`); press the button again after editing the glossary —
+   it refreshes the review or the topic map too.
+5. **Разбор / Темы** — QA mode shows question/answer pairs with
+   `сильный / средний / слабый` verdicts, scores and reasons; dialogue mode
+   shows ranked topics with timestamps and key fragments.
 
 ## Output layout
 
@@ -88,9 +94,13 @@ output/<audio-name>-<timestamp>/
 ├── corrected.md       # after glossary correction
 ├── corrected.json     # corrected segments + metadata
 ├── corrections.json   # [{term, variant, count}, ...]
-├── review.md          # human-readable question/answer review
-└── review.json        # same data for tooling
+├── review.md          # QA mode: question/answer review
+├── review.json        # same data for tooling
+├── topics.md          # dialogue mode: ranked topics + key fragments
+└── topics.json        # same data for tooling
 ```
+
+Only the file for the chosen mode is produced (`review.*` or `topics.*`).
 
 `output/` is git-ignored.
 
@@ -99,14 +109,18 @@ output/<audio-name>-<timestamp>/
 Every stage also works without the browser:
 
 ```bash
+python -m app.cli pipeline interview.mp3 --mode qa
+python -m app.cli pipeline meeting.mp3 --mode dialog
 python -m app.cli transcribe interview.mp3 --model large-v3-turbo --language ru
 python -m app.cli correct output/<job>/transcript.json
 python -m app.cli review  output/<job>/transcript.json
 python -m app.cli glossary
 ```
 
-`correct` and `review` read `transcript.json` and write next to it, so a job
-produced by the UI can be reprocessed from the terminal and vice versa.
+`pipeline` runs the same one-click conveyor as the UI. `transcribe`, `correct`
+and `review` expose single stages; they read `transcript.json` and write next
+to it, so a job produced by the UI can be reprocessed from the terminal and
+vice versa.
 
 ## Tests
 
@@ -158,6 +172,24 @@ Limitations you should know:
 - music, singing and heavy noise are not transcribed (Whisper hallucinates
   captions like “Thank you” or “Subscribe to the channel” there — treat such
   output as empty).
+
+## How the topic map works
+
+Dialogue mode does not look for questions and does not score anyone. It builds
+a map of the conversation:
+
+- text is tokenised, stopwords and one-off words are dropped;
+- Russian endings are lightly stemmed, so `релиз / релиза / релизе` become one
+  topic;
+- adjacent content words form phrases, so `личный кабинет` outranks a bare
+  `кабинет`;
+- each topic keeps its mention count, first/last timestamp, and the fragments
+  where topics cluster are returned as key moments.
+
+The report is `topics.md` (table + fragments) and `topics.json` (same data for
+tooling). This is frequency-based, not semantic: synonyms are not merged and
+rare but critical one-off topics can be missed. Use it as a navigation aid, not
+as meeting minutes.
 
 ## Skills
 

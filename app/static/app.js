@@ -4,6 +4,7 @@ const $$ = (sel) => [...document.querySelectorAll(sel)];
 let STATUS = null;
 let currentJob = null;
 let currentResult = null;
+let currentMode = "qa";
 let pollTimer = null;
 
 const MODEL_LABELS = {
@@ -146,6 +147,7 @@ async function startTranscription() {
     file,
     model: $("#run-model").value,
     language: $("#lang-select").value,
+    mode: currentMode,
   };
   $("#card-run").hidden = false;
   $("#run-fill").style.width = "0%";
@@ -180,19 +182,26 @@ async function startTranscription() {
 /* ----------------------------------------------------------------- results */
 
 function showResult(job, preferReview = false) {
+  const dialog = job.mode === "dialog";
   $("#card-result").hidden = false;
   $("#result-dir").textContent = job.result.dir || "";
   $("#tabs").hidden = false;
-  setStep(job.result.review ? 5 : 4);
+  $("#step5-label").textContent = dialog ? "Темы" : "Разбор";
+  $("#tab-review").hidden = dialog;
+  $("#tab-topics").hidden = !dialog;
+  $("#btn-review").hidden = dialog;
+  setStep(job.result.review || job.result.topics ? 5 : 4);
   loadArtifact(job.result.transcript, "raw");
   if (job.result.corrected) {
     loadArtifact(job.result.corrected, "fixed");
     renderCorrections(job.corrections || []);
   }
-  if (job.result.review) {
+  if (dialog && job.topics) {
+    renderTopics($("#view-topics"), job.topics);
+  } else if (job.result.review) {
     loadArtifact(job.result.review, "review");
   }
-  switchTab(preferReview && job.result.review ? "review" : "raw");
+  switchTab(preferReview ? (dialog ? "topics" : "review") : "raw");
 }
 
 async function loadArtifact(path, key) {
@@ -251,6 +260,46 @@ function renderReview(el, review) {
   el.innerHTML = parts.join("");
 }
 
+function renderTopics(el, data) {
+  const topics = data.topics || [];
+  const highlights = data.highlights || [];
+  const parts = [];
+  if (topics.length) {
+    parts.push(`<div class="topic-grid">${topics.map((t) => `
+      <span class="topic" title="первое упоминание ${ts(t.first)}">
+        <b>${escapeHtml(t.term)}</b>
+        <span class="n">×${t.mentions}</span>
+        <span class="t">${ts(t.first)}</span>
+      </span>`).join("")}</div>`);
+  } else {
+    parts.push(`<div class="muted">Устойчивых тем не нашлось — слишком короткий фрагмент.</div>`);
+  }
+  parts.push(`<div class="topic-head">Ключевые фрагменты</div>`);
+  if (highlights.length) {
+    for (const h of highlights) {
+      parts.push(`
+        <div class="qa">
+          <div class="qa-head">
+            <div class="qa-q">${ts(h.start)}</div>
+            <div class="qa-meta">${escapeHtml((h.topics || []).join(", "))}</div>
+          </div>
+          <div class="qa-a">${escapeHtml(h.text)}</div>
+        </div>`);
+    }
+  } else {
+    parts.push(`<div class="muted">Фрагменты не выделены.</div>`);
+  }
+  el.innerHTML = parts.join("");
+}
+
+function ts(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0));
+  const h = String(Math.floor(total / 3600)).padStart(2, "0");
+  const m = String(Math.floor((total % 3600) / 60)).padStart(2, "0");
+  const s = String(total % 60).padStart(2, "0");
+  return `${h}:${m}:${s}`;
+}
+
 function escapeHtml(str) {
   return String(str).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
 }
@@ -273,7 +322,7 @@ async function correct() {
 }
 
 async function reviewAnswers() {
-  if (!currentJob) return;
+  if (!currentJob || currentMode === "dialog") return;
   $("#btn-review").disabled = true;
   try {
     await api(`/api/jobs/${currentJob}/analyze`, { method: "POST", body: "{}" });
@@ -304,7 +353,18 @@ function setStep(n) {
 
 function switchTab(name) {
   $$("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
-  ["raw", "fixed", "review"].forEach((k) => ($(`#view-${k}`).hidden = k !== name));
+  ["raw", "fixed", "review", "topics"].forEach((k) => ($(`#view-${k}`).hidden = k !== name));
+}
+
+function setMode(mode) {
+  currentMode = mode;
+  $$(".mode").forEach((b) => {
+    const on = b.dataset.mode === mode;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-checked", on ? "true" : "false");
+  });
+  $("#step5-label").textContent = mode === "dialog" ? "Темы" : "Разбор";
+  $("#btn-review").hidden = mode === "dialog";
 }
 
 function bind() {
@@ -320,6 +380,7 @@ function bind() {
     try { await api(`/api/jobs/${currentJob}/open`, { method: "POST", body: "{}" }); }
     catch (err) { alert(err.message); }
   };
+  $$(".mode").forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
   $$("#tabs button").forEach((b) => (b.onclick = () => switchTab(b.dataset.tab)));
   $$(".step").forEach((b) => (b.onclick = () => {
     const map = { 1: "#card-model", 2: "#card-audio", 3: "#card-run", 4: "#card-result", 5: "#card-result" };
