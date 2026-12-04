@@ -38,7 +38,7 @@ reasoning behind every score visible.
 Windows:
 
 ```bat
-git clone <your-repo-url>
+git clone https://github.com/vladseeyou/Intelligent-Transcriber.git
 cd excel
 run.bat
 ```
@@ -46,7 +46,7 @@ run.bat
 Linux / macOS:
 
 ```bash
-git clone <your-repo-url>
+git clone https://github.com/vladseeyou/Intelligent-Transcriber.git
 cd excel
 ./run.sh
 ```
