@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import glossary, pipeline
+from . import glossary, pipeline, whispercpp
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 HOME = Path.home()
@@ -52,6 +52,7 @@ def public_job(job: dict) -> dict:
         "id": job["id"],
         "kind": job["kind"],
         "mode": job.get("mode", "qa"),
+        "engine": job.get("engine", "cpu"),
         "status": job["status"],
         "stage": job["stage"],
         "progress": round(job["progress"], 3),
@@ -74,13 +75,24 @@ def status_payload() -> dict:
         except Exception:  # noqa: BLE001
             versions[mod] = None
     cache = Path(os.environ.get("HF_HOME", HOME / ".cache" / "huggingface")) / "hub"
+    gpu_device = whispercpp.pick_device()
     return {
         "python": platform.python_version(),
         "os": f"{platform.system()} {platform.release()}",
         "cpu_count": os.cpu_count(),
         "versions": versions,
         "models": list(pipeline.MODELS),
-        "cached": pipeline.cached_models(),
+        "cached": pipeline.cached_models("cpu"),
+        "engines": {
+            "cpu": {"available": True, "cached": pipeline.cached_models("cpu")},
+            "vulkan": {
+                "available": whispercpp.available(),
+                "devices": whispercpp.devices(),
+                "device": (gpu_device or {}).get("name"),
+                "cached": pipeline.cached_models("vulkan"),
+                "hint": whispercpp.hint(),
+            },
+        },
         "default_model": "large-v3-turbo",
         "output_dir": str(pipeline.OUTPUT_DIR),
         "hf_cache": str(cache),
@@ -198,8 +210,13 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/models/install":
             name = body.get("model") or "large-v3-turbo"
+            engine = body.get("engine") or "cpu"
+            if engine not in ("cpu", "vulkan"):
+                json_response(self, {"error": "engine: ожидается 'cpu' или 'vulkan'"}, 400)
+                return
             job = pipeline.create_job("model")
-            pipeline.run_in_thread(job, pipeline.install, name)
+            job["engine"] = engine
+            pipeline.run_in_thread(job, pipeline.install, name, engine)
             json_response(self, public_job(job))
             return
 
@@ -208,15 +225,20 @@ class Handler(BaseHTTPRequestHandler):
             model = body.get("model") or "large-v3-turbo"
             language = body.get("language") or "ru"
             mode = body.get("mode") or "qa"
+            engine = body.get("engine") or "cpu"
             if mode not in ("qa", "dialog"):
                 json_response(self, {"error": "mode: ожидается 'qa' или 'dialog'"}, 400)
+                return
+            if engine not in ("cpu", "vulkan"):
+                json_response(self, {"error": "engine: ожидается 'cpu' или 'vulkan'"}, 400)
                 return
             if not Path(file).expanduser().is_file():
                 json_response(self, {"error": f"Файл не найден: {file}"}, 400)
                 return
             job = pipeline.create_job("transcribe")
             job["mode"] = mode
-            pipeline.run_in_thread(job, pipeline.transcribe_all, file, model, language, mode)
+            job["engine"] = engine
+            pipeline.run_in_thread(job, pipeline.transcribe_all, file, model, language, mode, engine)
             json_response(self, public_job(job))
             return
 

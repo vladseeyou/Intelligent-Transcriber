@@ -12,7 +12,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from . import analysis, glossary
+from . import analysis, glossary, whispercpp
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 OUTPUT_DIR = REPO_ROOT / "output"
@@ -122,8 +122,10 @@ def _hub_dir() -> Path:
     return base / "hub"
 
 
-def cached_models() -> list[str]:
-    """Models present in the local Hugging Face cache (on disk, not in RAM)."""
+def cached_models(engine: str = "cpu") -> list[str]:
+    """Models present on disk (not in RAM) for the requested engine."""
+    if engine == "vulkan":
+        return whispercpp.cached_models()
     hub = _hub_dir()
     found = []
     for alias, repo in MODELS.items():
@@ -137,15 +139,27 @@ def cached_models() -> list[str]:
     return found
 
 
-def install(job: dict, name: str) -> None:
+def install(job: dict, name: str, engine: str = "cpu") -> None:
     job["stage"] = "model"
+    if engine == "vulkan":
+        log(job, f"Модель {name}: GGML для whisper.cpp (Vulkan)…")
+        progress(job, 0.05)
+        whispercpp.model_path(
+            name,
+            on_progress=lambda value, message: progress(job, 0.05 + 0.85 * value, message),
+        )
+        progress(job, 0.95, "Модель загружена")
+        log(job, f"Модель {name} готова")
+        job["result"] = {"model": name, "engine": engine, "cached": cached_models(engine)}
+        return
+
     log(job, f"Модель {name}: загрузка весов (при первом запуске — скачивание с Hugging Face)…")
     progress(job, 0.2)
     model = get_model(name)
     progress(job, 0.9, "Модель загружена, проверяю…")
     del model
     log(job, f"Модель {name} готова")
-    job["result"] = {"model": name, "cached": cached_models()}
+    job["result"] = {"model": name, "engine": engine, "cached": cached_models(engine)}
 
 
 # --------------------------------------------------------------------------- helpers
@@ -203,7 +217,7 @@ def render_md(segments: list[dict], meta: dict) -> str:
 # --------------------------------------------------------------------------- pipeline
 
 def transcribe(job: dict, file: str, model_name: str, language: str,
-               span: tuple[float, float] = (0.0, 1.0)) -> None:
+               span: tuple[float, float] = (0.0, 1.0), engine: str = "cpu") -> None:
     lo, hi = span
 
     def at(value: float) -> float:
@@ -217,31 +231,50 @@ def transcribe(job: dict, file: str, model_name: str, language: str,
 
     duration = probe(src)
     job["stage"] = "transcribing"
+    job["engine"] = engine
     log(job, f"Файл {src.name}: {_ts(duration)}, {src.stat().st_size / 1e6:.1f} МБ")
     progress(job, at(0.02), "Загрузка модели…")
 
-    model = get_model(model_name)
-    log(job, f"Модель {model_name} готова, начинаю распознавание")
+    language_probability = None
+    device = None
+    if engine == "vulkan":
+        log(job, f"Модель {model_name}: whisper.cpp / Vulkan")
+        result = whispercpp.transcribe(
+            src,
+            model_name,
+            language,
+            on_progress=lambda value, message: progress(job, at(value), message),
+            on_log=lambda message: log(job, message),
+        )
+        segments = result["segments"]
+        duration = result["duration"]
+        language_out = result["language"]
+        device = (result.get("device") or {}).get("name")
+    else:
+        model = get_model(model_name)
+        log(job, f"Модель {model_name} готова, начинаю распознавание")
 
-    lang = None if language in ("", "auto") else language
-    segments_iter, info = model.transcribe(
-        str(src),
-        language=lang,
-        beam_size=5,
-        vad_filter=True,
-        vad_parameters={"min_silence_duration_ms": 500},
-        condition_on_previous_text=False,
-    )
+        lang = None if language in ("", "auto") else language
+        segments_iter, info = model.transcribe(
+            str(src),
+            language=lang,
+            beam_size=5,
+            vad_filter=True,
+            vad_parameters={"min_silence_duration_ms": 500},
+            condition_on_previous_text=False,
+        )
 
-    segments: list[dict] = []
-    for seg in segments_iter:
-        text = seg.text.strip()
-        if not text:
-            continue
-        segments.append({"start": round(seg.start, 2), "end": round(seg.end, 2), "text": text})
-        ratio = (seg.end / duration) if duration else 0.0
-        progress(job, at(0.05 + 0.9 * ratio),
-                 f"{len(segments)} фрагментов · {_ts(seg.end)} / {_ts(duration)}")
+        segments = []
+        for seg in segments_iter:
+            text = seg.text.strip()
+            if not text:
+                continue
+            segments.append({"start": round(seg.start, 2), "end": round(seg.end, 2), "text": text})
+            ratio = (seg.end / duration) if duration else 0.0
+            progress(job, at(0.05 + 0.9 * ratio),
+                     f"{len(segments)} фрагментов · {_ts(seg.end)} / {_ts(duration)}")
+        language_out = info.language
+        language_probability = info.language_probability
 
     if not segments:
         raise RuntimeError("Речь не распознана: пустой результат")
@@ -254,8 +287,10 @@ def transcribe(job: dict, file: str, model_name: str, language: str,
         "file": src.name,
         "duration": duration,
         "model": model_name,
-        "language": info.language,
-        "language_probability": info.language_probability,
+        "engine": engine,
+        "device": device,
+        "language": language_out,
+        "language_probability": language_probability,
         "date": datetime.now().strftime("%Y-%m-%d %H:%M"),
     }
     md_path = out_dir / "transcript.md"
@@ -273,17 +308,19 @@ def transcribe(job: dict, file: str, model_name: str, language: str,
         "srt": str(out_dir / "transcript.srt"),
         "segments": len(segments),
         "duration": duration,
-        "language": info.language,
+        "language": language_out,
+        "engine": engine,
     }
     log(job, f"Готово: {md_path}")
 
 
 def transcribe_all(job: dict, file: str, model_name: str, language: str,
-                   mode: str = "qa") -> None:
+                   mode: str = "qa", engine: str = "cpu") -> None:
     """One-click conveyor: transcribe, correct terms, then either review
     answers (QA interview) or highlight topics (work dialogue)."""
     job["mode"] = mode
-    transcribe(job, file, model_name, language, span=(0.0, 0.86))
+    job["engine"] = engine
+    transcribe(job, file, model_name, language, span=(0.0, 0.86), engine=engine)
     log(job, "Автоматическая коррекция терминов…")
     correct(job, span=(0.86, 0.93))
     if mode == "dialog":

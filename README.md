@@ -23,6 +23,7 @@ reasoning behind every score visible.
 
 ## Features
 
+- **Two engines**: `faster-whisper` (CTranslate2, CPU) by default, or **whisper.cpp + Vulkan** for an AMD/Intel GPU on Windows — a 2.5-minute fragment runs in ~11 s on an RX 6600M.
 - **Any common audio**: mp3, aac, m4a, amr, wav, opus, flac, ogg, mp4 — decoding goes through PyAV (bundled FFmpeg), no separate ffmpeg.exe needed.
 - **Model manager**: download and cache Whisper models from the UI (`tiny` … `large-v3-turbo`).
 - **Two modes before transcription**: **QA interview** (questions + answer verdicts) or **work dialogue** (important topics, no scoring).
@@ -63,13 +64,61 @@ python -m venv .venv
 python -m app.server
 ```
 
-Python 3.10+ is enough. CPU-only: no CUDA, no ROCm. On a 16-thread laptop
-`large-v3-turbo` runs at roughly 3× realtime, `small` at roughly 6×.
+Python 3.10+ is enough. CPU-only works out of the box: no CUDA, no ROCm. On a
+16-thread laptop `large-v3-turbo` runs at roughly 3× realtime, `small` at
+roughly 6×.
+
+## GPU acceleration (AMD / Intel, Windows)
+
+faster-whisper cannot use an AMD GPU on Windows: CTranslate2's ROCm wheels need
+HIP SDK 7.1+, which is Windows 11 only and does not cover `gfx1032` (RX 6600M).
+The working path is **whisper.cpp with the Vulkan backend** — one prebuilt
+binary, no ROCm, no CUDA, no compiler.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/install-whisper-vulkan.ps1
+```
+
+The script downloads a pinned `whisper-vulkan-win-x64.zip`, verifies its
+SHA-256 and extracts `whisper-cli.exe` into `tools/whisper-vulkan/`. Then open
+the UI, switch the model card to **GPU · Vulkan** and load a model — GGML
+weights are downloaded on first use into `models/ggml/`. Both directories are
+git-ignored.
+
+CLI equivalent:
+
+```bash
+python -m app.cli pipeline interview.mp3 --engine vulkan
+```
+
+Notes:
+
+- the engine toggle only appears enabled when `whisper-cli.exe` and the Vulkan
+  runtime are found; the status bar shows the selected device;
+- the discrete GPU is preferred automatically; override with
+  `WHISPER_CPP_DEVICE=<index>` (see `GET /api/status` for indices);
+- `WHISPER_CPP_CLI`, `WHISPER_CPP_DIR` and `WHISPER_CPP_MODELS` override binary
+  and model locations;
+- on a hybrid laptop the integrated GPU is usually slower than the CPU — pick
+  the discrete one;
+- if Vulkan is unavailable the app still works on CPU; nothing else changes.
+
+Measured on a 140 s Russian excerpt, `small` model:
+
+| Engine | Time | Speed |
+| --- | --- | --- |
+| whisper.cpp · Vulkan, RX 6600M | 8–11 s | 13–18× realtime |
+| whisper.cpp · CPU | 32 s | 4.4× realtime |
+| faster-whisper · CPU int8 | 23–50 s | 3–6× realtime |
+
+`large-v3-turbo` on Vulkan takes about the same 11 s for this fragment, so it
+is the recommended GPU model: near-`large` quality at `small`-class speed.
 
 ## UI walkthrough
 
-1. **Модель** — pick a model and press «Загрузить». First run downloads weights
-   from Hugging Face into `~/.cache/huggingface`.
+1. **Модель** — pick CPU or GPU (Vulkan) and a model, press «Загрузить». First
+   run downloads weights: from Hugging Face into `~/.cache/huggingface` for CPU,
+   into `models/ggml/` for GPU.
 2. **Аудио** — paste a path or use the built-in file browser, choose language
    (`ru` by default, `auto` for detection) and the mode:
    - **Собеседование QA** — questions + answer verdicts;
@@ -112,6 +161,7 @@ Every stage also works without the browser:
 python -m app.cli pipeline interview.mp3 --mode qa
 python -m app.cli pipeline meeting.mp3 --mode dialog
 python -m app.cli transcribe interview.mp3 --model large-v3-turbo --language ru
+python -m app.cli transcribe interview.mp3 --engine vulkan
 python -m app.cli correct output/<job>/transcript.json
 python -m app.cli review  output/<job>/transcript.json
 python -m app.cli glossary
@@ -204,12 +254,15 @@ The two non-obvious steps are documented as reusable skills:
 app/
 ├── server.py      # stdlib HTTP API + static files
 ├── pipeline.py    # model → transcribe → correct → review, job registry
+├── whispercpp.py  # Vulkan/whisper.cpp backend, device pick, GGML models
 ├── analysis.py    # Q/A pairing, scoring, markdown report
 ├── glossary.py    # glossary loading and replacement
 └── static/        # index.html, app.js, style.css
 data/glossary.json
+scripts/install-whisper-vulkan.ps1
 skills/…
 output/            # generated, git-ignored
+models/, tools/    # downloaded models/binaries, git-ignored
 ```
 
 ## Privacy

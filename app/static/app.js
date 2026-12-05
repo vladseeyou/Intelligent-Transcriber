@@ -5,6 +5,7 @@ let STATUS = null;
 let currentJob = null;
 let currentResult = null;
 let currentMode = "qa";
+let currentEngine = "cpu";
 let pollTimer = null;
 
 const MODEL_LABELS = {
@@ -14,6 +15,15 @@ const MODEL_LABELS = {
   medium: "medium · 750 МБ · средне",
   "large-v3": "large-v3 · 1.5 ГБ · максимум",
   "large-v3-turbo": "large-v3-turbo · 1.5 ГБ · лучшее соотношение",
+};
+
+const GPU_MODEL_LABELS = {
+  tiny: "tiny · 75 МБ · черновик",
+  base: "base · 142 МБ · черновик+",
+  small: "small · 466 МБ · быстро",
+  medium: "medium · 1.5 ГБ · средне",
+  "large-v3": "large-v3 · 3.1 ГБ · максимум",
+  "large-v3-turbo": "large-v3-turbo · 1.6 ГБ · лучшее соотношение",
 };
 
 async function api(path, options = {}) {
@@ -31,24 +41,59 @@ async function api(path, options = {}) {
 async function loadStatus() {
   STATUS = await api("/api/status");
   const v = STATUS.versions || {};
-  $("#env").innerHTML = [
+  const gpu = (STATUS.engines || {}).vulkan || {};
+  const pills = [
     `Python ${STATUS.python}`,
     `ct2 ${v.ctranslate2 || "—"}`,
     `av ${v.av || "—"}`,
     `${STATUS.cpu_count} CPU`,
     `глоссарий: ${STATUS.glossary_size}`,
-  ].map((t) => `<span class="pill">${t}</span>`).join("");
+  ];
+  if (gpu.available) pills.push(`GPU: ${gpu.device || "Vulkan"}`);
+  $("#env").innerHTML = pills.map((t) => `<span class="pill">${t}</span>`).join("");
 
-  const cached = new Set(STATUS.cached || []);
+  const gpuBtn = $('.engine[data-engine="vulkan"]');
+  gpuBtn.disabled = !gpu.available;
+  $("#gpu-sub").textContent = gpu.available
+    ? `whisper.cpp · ${gpu.device || "Vulkan"}`
+    : "whisper.cpp · не найден";
+  setEngine(currentEngine);
+}
+
+function renderModelOptions() {
+  const info = (STATUS.engines || {})[currentEngine] || {};
+  const cached = new Set(info.cached || []);
+  const labels = currentEngine === "vulkan" ? GPU_MODEL_LABELS : MODEL_LABELS;
   const options = (STATUS.models || []).map((m) => {
     const mark = cached.has(m) ? " ✓ загружена" : "";
-    return `<option value="${m}">${MODEL_LABELS[m] || m}${mark}</option>`;
+    return `<option value="${m}">${labels[m] || m}${mark}</option>`;
   }).join("");
+  const previousModel = $("#model-select").value;
+  const previousRun = $("#run-model").value;
   $("#model-select").innerHTML = options;
   $("#run-model").innerHTML = options;
   const def = STATUS.default_model || "large-v3-turbo";
-  $("#model-select").value = def;
-  $("#run-model").value = def;
+  $("#model-select").value = labels[previousModel] ? previousModel : def;
+  $("#run-model").value = labels[previousRun] ? previousRun : def;
+}
+
+function setEngine(engine) {
+  currentEngine = engine;
+  $$(".engine").forEach((b) => {
+    const on = b.dataset.engine === engine;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-checked", on ? "true" : "false");
+  });
+  const info = (STATUS.engines || {})[engine] || {};
+  $("#model-engine-hint").textContent = engine === "vulkan"
+    ? "whisper.cpp · Vulkan"
+    : "faster-whisper · CPU / int8";
+  $("#model-hint").textContent = engine === "vulkan"
+    ? (info.available
+      ? "GGML-модель для whisper.cpp; первый запуск скачивает её с Hugging Face."
+      : (info.hint || "Vulkan-сборка whisper.cpp не найдена."))
+    : "Первый запуск скачивает веса с Hugging Face.";
+  renderModelOptions();
 }
 
 /* ------------------------------------------------------------ model install */
@@ -60,7 +105,7 @@ async function installModel() {
   try {
     const job = await api("/api/models/install", {
       method: "POST",
-      body: JSON.stringify({ model }),
+      body: JSON.stringify({ model, engine: currentEngine }),
     });
     await followJob(job.id, (j) => {
       $("#model-fill").style.width = `${Math.round(j.progress * 100)}%`;
@@ -148,6 +193,7 @@ async function startTranscription() {
     model: $("#run-model").value,
     language: $("#lang-select").value,
     mode: currentMode,
+    engine: currentEngine,
   };
   $("#card-run").hidden = false;
   $("#run-fill").style.width = "0%";
@@ -381,6 +427,9 @@ function bind() {
     catch (err) { alert(err.message); }
   };
   $$(".mode").forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
+  $$(".engine").forEach((b) => (b.onclick = () => {
+    if (!b.disabled) setEngine(b.dataset.engine);
+  }));
   $$("#tabs button").forEach((b) => (b.onclick = () => switchTab(b.dataset.tab)));
   $$(".step").forEach((b) => (b.onclick = () => {
     const map = { 1: "#card-model", 2: "#card-audio", 3: "#card-run", 4: "#card-result", 5: "#card-result" };

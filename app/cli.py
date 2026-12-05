@@ -43,7 +43,7 @@ def _meta(data: dict, src: Path) -> dict:
 
 def cmd_transcribe(args: argparse.Namespace) -> int:
     job = pipeline.create_job("transcribe")
-    pipeline.transcribe(job, args.file, args.model, args.language)
+    pipeline.transcribe(job, args.file, args.model, args.language, engine=args.engine)
     print(job["message"])
     for key in ("transcript", "srt"):
         if job["result"].get(key):
@@ -54,7 +54,8 @@ def cmd_transcribe(args: argparse.Namespace) -> int:
 def cmd_pipeline(args: argparse.Namespace) -> int:
     job = pipeline.create_job("transcribe")
     job["mode"] = args.mode
-    pipeline.transcribe_all(job, args.file, args.model, args.language, args.mode)
+    job["engine"] = args.engine
+    pipeline.transcribe_all(job, args.file, args.model, args.language, args.mode, args.engine)
     print(job["message"])
     for key in ("transcript", "corrected", "review", "topics"):
         if job["result"].get(key):
@@ -144,12 +145,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("file")
     p.add_argument("--model", default="large-v3-turbo", choices=list(pipeline.MODELS))
     p.add_argument("--language", default="ru")
+    p.add_argument("--engine", default="cpu", choices=["cpu", "vulkan"],
+                   help="cpu — faster-whisper; vulkan — whisper.cpp на GPU")
     p.set_defaults(func=cmd_transcribe)
 
     p = sub.add_parser("pipeline", help="полный конвейер: распознавание + коррекция + разбор/темы")
     p.add_argument("file")
     p.add_argument("--model", default="large-v3-turbo", choices=list(pipeline.MODELS))
     p.add_argument("--language", default="ru")
+    p.add_argument("--engine", default="cpu", choices=["cpu", "vulkan"],
+                   help="cpu — faster-whisper; vulkan — whisper.cpp на GPU")
     p.add_argument("--mode", default="qa", choices=["qa", "dialog"],
                    help="qa — вопросы и оценка ответов; dialog — важные темы")
     p.set_defaults(func=cmd_pipeline)

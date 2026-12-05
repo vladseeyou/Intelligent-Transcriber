@@ -1,6 +1,8 @@
 # runtime artefacts
 output/
 private/
+models/
+tools/whisper-vulkan/
 
 # python
 .venv/

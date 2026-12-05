@@ -31,11 +31,21 @@
   <section class="card" id="card-model">
     <div class="card-head">
       <h2>1 · Модель</h2>
-      <span class="hint">Whisper через faster-whisper, CPU / int8</span>
+      <span class="hint" id="model-engine-hint">faster-whisper · CPU / int8</span>
     </div>
     <div class="row">
       <select id="model-select"></select>
       <button class="btn" id="btn-install">Загрузить модель</button>
+    </div>
+    <div class="engines" id="engine-select" role="radiogroup" aria-label="Движок распознавания">
+      <button type="button" class="engine active" data-engine="cpu" role="radio" aria-checked="true">
+        <b>CPU · faster-whisper</b>
+        <span>int8, работает всегда</span>
+      </button>
+      <button type="button" class="engine" data-engine="vulkan" role="radio" aria-checked="false">
+        <b>GPU · Vulkan</b>
+        <span id="gpu-sub">whisper.cpp</span>
+      </button>
     </div>
     <p class="muted" id="model-hint">Первый запуск скачивает веса с Hugging Face.</p>
     <div class="bar-wrap" id="model-progress" hidden>

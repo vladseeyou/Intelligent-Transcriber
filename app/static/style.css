@@ -79,9 +79,9 @@ h1 { margin: 0; font-size: 19px; letter-spacing: .2px; }
 .step.active { color: var(--text); border-color: var(--accent); background: rgba(91, 140, 255, .12); }
 .step em { font-style: normal; }
 
-.modes { display: flex; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+.modes, .engines { display: flex; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
 
-.mode {
+.mode, .engine {
   flex: 1 1 220px;
   text-align: left;
   background: var(--panel-2);
@@ -94,11 +94,13 @@ h1 { margin: 0; font-size: 19px; letter-spacing: .2px; }
   transition: border-color .15s, background .15s;
 }
 
-.mode b { display: block; font-size: 14px; }
-.mode span { display: block; color: var(--muted); font-size: 12.5px; margin-top: 2px; }
-.mode:hover { border-color: #33415a; }
-.mode.active { border-color: var(--accent); background: rgba(91, 140, 255, .12); }
-.mode.active b { color: #cfe0ff; }
+.mode b, .engine b { display: block; font-size: 14px; }
+.mode span, .engine span { display: block; color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+.mode:hover, .engine:hover { border-color: #33415a; }
+.mode.active, .engine.active { border-color: var(--accent); background: rgba(91, 140, 255, .12); }
+.mode.active b, .engine.active b { color: #cfe0ff; }
+.engine:disabled { opacity: .45; cursor: not-allowed; }
+.engine:disabled:hover { border-color: var(--line); }
 
 main {
   display: grid;
